@@ -1,0 +1,599 @@
+<!--
+  Canadian Ressoruction - single-file full app (HTML)
+  1) Create a Supabase project: https://app.supabase.com
+  2) Create a Storage bucket named "public" (or change BUCKET_NAME below)
+  3) Create SQL tables (run in SQL editor):
+
+    create extension if not exists "pgcrypto";
+
+    create table public.posts (
+      id uuid primary key default gen_random_uuid(),
+      author text,
+      caption text,
+      media_path text,
+      kind text,
+      likes int default 0,
+      created_at timestamptz default now()
+    );
+
+    create table public.comments (
+      id uuid primary key default gen_random_uuid(),
+      post_id uuid references public.posts(id) on delete cascade,
+      who text,
+      text text,
+      created_at timestamptz default now()
+    );
+
+  4) Replace SUPABASE_URL and SUPABASE_ANON_KEY below with your project's values.
+  5) Upload this file to a static host or open locally for testing.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Canadian Ressoruction — Full</title>
+<meta name="description" content="Canadian Ressoruction — post photos/videos, swipe like TikTok, comment, like, share. Single-file Supabase-backed." />
+<style>
+  :root{--bg:#071018;--card:#0d2028;--muted:#9fb6c9;--text:#e6eef5;--accent:#6ee7ff;--accent2:#c084fc}
+  *{box-sizing:border-box}html,body{height:100%;margin:0;font-family:Inter,system-ui,Roboto,Segoe UI,Arial;background:linear-gradient(180deg,#071018,#071723);color:var(--text)}
+  .app{display:grid;grid-template-rows:auto 1fr auto;min-height:100vh}
+  header{position:sticky;top:0;background:rgba(5,9,12,.6);padding:.6rem;border-bottom:1px solid rgba(255,255,255,.03)}
+  .bar{max-width:1100px;margin:0 auto;display:flex;gap:.6rem;align-items:center}
+  .logo{width:34px;height:34px;border-radius:8px;background:conic-gradient(from 120deg,var(--accent),var(--accent2))}
+  .title{font-weight:800;margin-left:.5rem}
+  .search{flex:1;max-width:540px}
+  input,textarea,button{font-family:inherit}
+  input[type="text"],input[type="email"],textarea{width:100%;padding:.6rem;border-radius:10px;border:1px solid rgba(255,255,255,.04);background:rgba(0,0,0,.35);color:var(--text)}
+  button{padding:.55rem .8rem;border-radius:10px;border:1px solid rgba(255,255,255,.04);background:transparent;color:var(--text);cursor:pointer}
+  button.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));border:none;color:#071018}
+  main{max-width:1100px;margin:12px auto;display:flex;gap:12px;padding:0 12px}
+  .feed{flex:1;position:relative;min-height:70vh}
+  .slides{position:relative;height:calc(100vh - 190px);border-radius:12px;overflow:hidden;background:#000}
+  .slide{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transform:translateY(18px);transition:opacity .4s,transform .4s;pointer-events:none}
+  .slide.active{opacity:1;transform:none;pointer-events:auto}
+  .media{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+  .overlay{position:absolute;inset:0;padding:14px;display:flex;justify-content:space-between;align-items:end;pointer-events:none}
+  .meta{pointer-events:auto;max-width:68%}
+  .author{font-weight:800}
+  .caption{margin-top:6px;color:var(--muted);line-height:1.3}
+  .rightRail{display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:auto}
+  .fab{width:52px;height:52px;border-radius:12px;background:rgba(12,18,22,.75);display:grid;place-items:center;border:1px solid rgba(255,255,255,.04);font-weight:800}
+  .fab.liked{background:linear-gradient(180deg,#ff8b8b,#ff4d4d);color:#071018}
+  .count{font-size:.86rem;color:var(--muted);margin-top:6px}
+  .side{width:300px}
+  .panel{background:linear-gradient(180deg,rgba(255,255,255,.02),transparent);border-radius:10px;padding:12px;border:1px solid rgba(255,255,255,.03)}
+  .smallThumb{height:78px;width:100%;object-fit:cover;border-radius:10px}
+  .sheet{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(920px,96%);background:var(--card);border-radius:12px;display:none;border:1px solid rgba(255,255,255,.03)}
+  .sheet.open{display:block}
+  .hdr{padding:12px;border-bottom:1px solid rgba(255,255,255,.02);font-weight:700}
+  .body{padding:12px}
+  .comment{padding:8px;border-radius:10px;background:rgba(255,255,255,.02);margin-bottom:8px}
+  #fabComposer{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:16px;background:linear-gradient(90deg,var(--accent),var(--accent2));border:none;color:#071018;font-size:28px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  .hidden{display:none}
+  footer{padding:12px;text-align:center;color:var(--muted);font-size:.9rem}
+  @media(max-width:900px){.side{display:none}.slides{height:calc(100vh - 150px)}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="bar">
+      <div style="display:flex;align-items:center"><div class="logo"></div><div class="title">Canadian Ressoruction</div></div>
+      <div class="search"><input id="search" placeholder="Search captions or authors ( press / )"/></div>
+      <div style="display:flex;gap:.5rem;align-items:center">
+        <button id="btnSign" title="Sign in">Sign in</button>
+        <button id="openComposerBtn" class="primary">+ Post</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="feed">
+      <div id="slides" class="slides" aria-live="polite"></div>
+      <div id="empty" style="display:none;padding:28px;text-align:center;color:var(--muted)">No posts yet — create one with +Post</div>
+    </div>
+
+    <aside class="side">
+      <div class="panel" style="margin-bottom:12px">
+        <div id="profileName" style="font-weight:800">Your profile</div>
+        <div id="profileBio" style="color:var(--muted)">Sign in to use your name and avatar.</div>
+        <div style="margin-top:8px"><button id="openProfile">Edit Profile</button></div>
+      </div>
+
+      <div class="panel">
+        <strong>Recent posts</strong>
+        <div id="recentList" style="margin-top:8px"></div>
+      </div>
+    </aside>
+  </main>
+
+  <footer>Local-first UI + Supabase backend (replace your Supabase keys in the script)</footer>
+</div>
+
+<!-- Composer modal -->
+<dialog id="composer" class="sheet">
+  <div class="hdr">New post</div>
+  <div class="body">
+    <div style="display:flex;gap:.6rem;margin-bottom:.6rem">
+      <input id="fileInput" type="file" accept="image/*,video/*" />
+      <input id="captionInput" type="text" placeholder="Write a caption..." />
+    </div>
+    <div style="display:flex;gap:.6rem;justify-content:flex-end">
+      <button id="cancelPost">Cancel</button>
+      <button id="publishPost" class="primary">Publish</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Profile modal -->
+<dialog id="profileModal" class="sheet">
+  <div class="hdr">Profile</div>
+  <div class="body">
+    <div style="display:flex;gap:.6rem;margin-bottom:.6rem">
+      <input id="displayName" type="text" placeholder="Display name" />
+      <input id="avatarFile" type="file" accept="image/*" />
+    </div>
+    <div style="display:flex;gap:.6rem;justify-content:flex-end">
+      <button id="cancelProfile">Cancel</button>
+      <button id="saveProfile" class="primary">Save</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Comments modal -->
+<dialog id="commentsModal" class="sheet">
+  <div class="hdr">Comments</div>
+  <div id="commentsBody" class="body" style="max-height:50vh;overflow:auto"></div>
+  <div style="display:flex;gap:.6rem;padding:12px;border-top:1px solid rgba(255,255,255,.02)">
+    <input id="commentInput" placeholder="Write a comment" />
+    <button id="sendCommentBtn" class="primary">Send</button>
+  </div>
+</dialog>
+
+<button id="fabComposer" title="New post">+</button>
+
+<!-- Supabase client (ESM build) -->
+<script type="module">
+/* ================== CONFIG - REPLACE WITH YOUR VALUES ==================
+   Get these from Supabase dashboard -> Project -> Settings -> API
+   Keep the anon/public key here (do NOT put service_role key in client).
+ ======================================================================= */
+const SUPABASE_URL = 'https://YOUR-PROJECT.supabase.co'; // <-- REPLACE
+const SUPABASE_ANON_KEY = 'YOUR-ANON-KEY';               // <-- REPLACE
+const BUCKET_NAME = 'public'; // change if you use another bucket
+/* =================================================================== */
+
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm'
+
+if (SUPABASE_URL.includes('YOUR-PROJECT') || SUPABASE_ANON_KEY.includes('YOUR-ANON')) {
+  console.warn('Please replace SUPABASE_URL and SUPABASE_ANON_KEY in the HTML with your Supabase credentials.');
+}
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// --- Utilities ---
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => Array.from((el||document).querySelectorAll(s));
+const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+const fmt = d => new Date(d).toLocaleString();
+
+// --- App state ---
+let posts = []; // local cache
+let profile = JSON.parse(localStorage.getItem('cr.profile') || '{}');
+let commentTarget = null;
+let subsUnsub = null;
+
+// --- UI refs ---
+const slidesEl = $('#slides');
+const recentList = $('#recentList');
+const emptyEl = $('#empty');
+const searchInput = $('#search');
+
+const composer = $('#composer');
+const profileModal = $('#profileModal');
+const commentsModal = $('#commentsModal');
+
+// --- INIT ---
+(async function init() {
+  // try restore profile name/avatar id from local storage
+  renderProfile();
+  bindUI();
+  await fetchPosts();
+  subscribeRealtime();
+  // sign in anon (optional) so certain operations have a user
+  await ensureUser();
+})();
+
+// --- AUTH HELPERS ---
+async function ensureUser() {
+  try {
+    const { data } = await supabase.auth.getUser();
+    if (!data?.user) {
+      // try anonymous sign in (Supabase may not create anon via signUp empty; fallback to normal)
+      // We'll not force an account — allow posting anonymously using supplied display name.
+      console.info('No supabase session; operations will use public keys. For user accounts use supabase.auth.signInWithOtp or OAuth.');
+    } else {
+      console.info('Signed in user:', data.user);
+    }
+    updateSignButton();
+  } catch (err) {
+    console.warn('Auth check failed', err);
+  }
+}
+
+function updateSignButton() {
+  const btn = $('#btnSign');
+  supabase.auth.getUser().then(({data})=>{
+    if (data?.user) {
+      btn.textContent = 'Account';
+      btn.onclick = () => { alert('Signed in: ' + (data?.user?.email || data?.user?.id)); };
+    } else {
+      btn.textContent = 'Sign in';
+      btn.onclick = () => signInFlow();
+    }
+  });
+}
+
+async function signInFlow() {
+  const email = prompt('Enter your email for magic link sign-in (Supabase):');
+  if (!email) return;
+  const { error } = await supabase.auth.signInWithOtp({ email });
+  if (error) alert('Sign-in failed: ' + error.message);
+  else alert('Magic link sent to ' + email + '. Use it to sign in and the site will detect your session.');
+}
+
+// --- DATA FETCH & RENDER ---
+async function fetchPosts() {
+  const { data, error } = await supabase
+    .from('posts')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) {
+    console.error('fetch posts error', error);
+    posts = [];
+  } else {
+    posts = data || [];
+  }
+  render();
+}
+
+async function render() {
+  // apply search
+  const q = (searchInput.value || '').trim().toLowerCase();
+  const filtered = q ? posts.filter(p=> (p.caption||'').toLowerCase().includes(q) || (p.author||'').toLowerCase().includes(q)) : posts;
+  slidesEl.innerHTML = '';
+  if (filtered.length === 0) {
+    emptyEl.style.display = 'block';
+  } else {
+    emptyEl.style.display = 'none';
+    for (let i=0;i<filtered.length;i++){
+      slidesEl.appendChild(makeSlide(filtered[i], i));
+    }
+    activate(0);
+  }
+  updateRecent(filtered.slice(0,6));
+}
+
+function makeSlide(p, index) {
+  const sec = document.createElement('section');
+  sec.className = 'slide';
+  sec.dataset.id = p.id;
+
+  const isVideo = (p.kind === 'video');
+  const media = isVideo ? document.createElement('video') : document.createElement('img');
+  media.className = 'media';
+  if (isVideo) {
+    media.playsInline = true; media.loop = true; media.controls = false; media.muted = true;
+  }
+
+  // load media from storage
+  (async ()=>{
+    try {
+      if (!p.media_path) return;
+      const { data: urlData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(p.media_path);
+      const url = urlData?.publicUrl;
+      if (url) {
+        media.src = url;
+      } else {
+        // try signed url (private bucket)
+        const { data: signed, error } = await supabase.storage.from(BUCKET_NAME).createSignedUrl(p.media_path, 60);
+        if (!error) media.src = signed?.signedUrl;
+      }
+    } catch (e) { console.warn('media load', e); }
+  })();
+
+  const overlay = document.createElement('div'); overlay.className = 'overlay';
+  const meta = document.createElement('div'); meta.className = 'meta';
+  meta.innerHTML = `<div class="author">${escapeHtml(p.author||'anon')}</div><div class="caption">${escapeHtml(p.caption||'')}</div><div style="color:var(--muted);margin-top:6px;font-size:.85rem">${fmt(p.created_at)}</div>`;
+
+  const rail = document.createElement('div'); rail.className = 'rightRail';
+  const likeBtn = document.createElement('button'); likeBtn.className = 'fab'; likeBtn.innerText = '♥';
+  if (p._localLiked) likeBtn.classList.add('liked');
+  const likeCount = document.createElement('div'); likeCount.className='count'; likeCount.innerText = (p.likes||0);
+
+  likeBtn.onclick = async ()=>{
+    // optimistic UI
+    p._localLiked = !p._localLiked;
+    p.likes = (p.likes||0) + (p._localLiked ? 1 : -1);
+    likeCount.innerText = p.likes;
+    likeBtn.classList.toggle('liked', p._localLiked);
+    // server update
+    try {
+      await supabase.from('posts').update({ likes: p.likes }).eq('id', p.id);
+    } catch (e){ console.warn('like update failed', e); }
+  };
+
+  const commentsBtn = document.createElement('button'); commentsBtn.className='fab'; commentsBtn.innerText='💬';
+  const commentsCount = document.createElement('div'); commentsCount.className='count'; commentsCount.innerText = (p.comments_count || p._comments?.length || 0);
+  commentsBtn.onclick = ()=> openComments(p.id);
+
+  const shareBtn = document.createElement('button'); shareBtn.className='fab'; shareBtn.innerText='↗';
+  shareBtn.onclick = ()=> sharePost(p.id);
+
+  const moreBtn = document.createElement('button'); moreBtn.className='fab'; moreBtn.innerText='⋯';
+  moreBtn.onclick = ()=> showPostMenu(p);
+
+  rail.append(likeBtn, likeCount, commentsBtn, commentsCount, shareBtn, moreBtn);
+  overlay.append(meta, rail);
+  sec.appendChild(media);
+  sec.appendChild(overlay);
+
+  // keyboard nav
+  sec.tabIndex = 0;
+  sec.addEventListener('keydown', e => {
+    if (e.key === 'j' || e.key === 'ArrowDown') activate(index+1);
+    if (e.key === 'k' || e.key === 'ArrowUp') activate(index-1);
+  });
+
+  return sec;
+}
+
+function updateRecent(list) {
+  recentList.innerHTML = '';
+  list.forEach(async p=>{
+    const wrap = document.createElement('div'); wrap.style.marginBottom = '8px';
+    const img = document.createElement('img'); img.className = 'smallThumb';
+    if (p.media_path) {
+      try {
+        const { data: urlData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(p.media_path);
+        img.src = urlData?.publicUrl;
+      } catch(e){ /*silent*/ }
+    }
+    img.onclick = ()=>{
+      const idx = posts.findIndex(x=>x.id===p.id);
+      if (idx>=0) activate(idx);
+    };
+    wrap.appendChild(img);
+    recentList.appendChild(wrap);
+  });
+}
+
+// --- Activation & navigation ---
+let currentIndex = 0;
+function activate(i) {
+  const nodes = $$('.slide', slidesEl);
+  if (!nodes.length) return;
+  i = Math.max(0, Math.min(i, nodes.length - 1));
+  currentIndex = i;
+  nodes.forEach((n, idx) => {
+    n.classList.toggle('active', idx === i);
+    const v = n.querySelector('video');
+    if (v) {
+      if (idx === i) v.play().catch(()=>{});
+      else v.pause();
+    }
+  });
+  const id = nodes[i]?.dataset?.id;
+  if (id) location.hash = 'post-' + id;
+}
+
+// wheel & touch
+let touchStartY = null;
+slidesEl.addEventListener('touchstart', e=> touchStartY = e.touches[0].clientY, {passive:true});
+slidesEl.addEventListener('touchend', e=>{
+  if (touchStartY == null) return;
+  const dy = e.changedTouches[0].clientY - touchStartY;
+  if (Math.abs(dy) > 40) { if (dy < 0) activate(currentIndex + 1); else activate(currentIndex - 1); }
+  touchStartY = null;
+}, {passive:true});
+
+let wheelCooldown = false;
+slidesEl.addEventListener('wheel', e=>{ if (wheelCooldown) return; wheelCooldown = true; if (e.deltaY > 0) activate(currentIndex+1); else activate(currentIndex-1); setTimeout(()=>wheelCooldown=false, 300); }, {passive:true});
+
+document.addEventListener('keydown', e=>{
+  if (e.key === '/' ) { e.preventDefault(); searchInput.focus(); }
+  if (e.key === 'j' || e.key === 'ArrowDown') activate(currentIndex+1);
+  if (e.key === 'k' || e.key === 'ArrowUp') activate(currentIndex-1);
+});
+
+// --- Composer ---
+$('#openComposerBtn').onclick = ()=> composer.showModal();
+$('#fabComposer').onclick = ()=> composer.showModal();
+$('#cancelPost').onclick = ()=> composer.close();
+
+$('#publishPost').onclick = async ()=>{
+  const f = $('#fileInput').files[0];
+  const caption = $('#captionInput').value.trim();
+  if (!f) return alert('Please select an image or video.');
+  composer.close();
+  try {
+    const kind = f.type.startsWith('video') ? 'video' : 'image';
+    const id = uid();
+    const ext = (f.name.split('.').pop() || 'bin').split('?')[0];
+    const path = `posts/${id}.${ext}`;
+    // upload to Supabase Storage
+    const up = await supabase.storage.from(BUCKET_NAME).upload(path, f, { upsert: false });
+    if (up.error) throw up.error;
+    // insert DB row
+    const insert = await supabase.from('posts').insert([{ author: profile.name || 'anon', caption, media_path: path, kind }]).select().single();
+    if (insert.error) throw insert.error;
+    // add locally and render (server realtime will also trigger)
+    posts.unshift(insert.data);
+    render();
+    alert('Post published!');
+    $('#fileInput').value = ''; $('#captionInput').value = '';
+  } catch (e) {
+    console.error('publish error', e);
+    alert('Failed to publish: ' + (e.message || e));
+  }
+};
+
+// --- Profile ---
+$('#openProfile').onclick = ()=> profileModal.showModal();
+$('#cancelProfile').onclick = ()=> profileModal.close();
+$('#saveProfile').onclick = async ()=>{
+  const name = $('#displayName').value.trim();
+  const file = $('#avatarFile').files[0];
+  if (file) {
+    const aid = 'avatar-' + uid() + '.' + (file.name.split('.').pop() || 'png');
+    const res = await supabase.storage.from(BUCKET_NAME).upload(aid, file, { upsert: true });
+    if (res.error) { alert('Avatar upload failed'); return; }
+    profile.avatarPath = res.data.path;
+  }
+  if (name) profile.name = name;
+  localStorage.setItem('cr.profile', JSON.stringify(profile));
+  profileModal.close();
+  renderProfile();
+};
+
+function renderProfile() {
+  $('#profileName').innerText = profile.name || 'Your profile';
+  $('#profileBio').innerText = profile.avatarPath ? 'Avatar stored' : 'Sign in to use your name and avatar.';
+}
+
+// --- Comments ---
+function openComments(postId) {
+  commentTarget = postId;
+  $('#commentsBody').innerHTML = 'Loading...';
+  commentsModal.showModal();
+  loadComments(postId);
+}
+
+async function loadComments(postId) {
+  const { data, error } = await supabase.from('comments').select('*').eq('post_id', postId).order('created_at', { ascending: true });
+  if (error) { console.error('load comments', error); $('#commentsBody').innerHTML = '<div style="color:var(--muted)">Failed to load comments.</div>'; return; }
+  $('#commentsBody').innerHTML = '';
+  data.forEach(c=>{
+    const d = document.createElement('div'); d.className='comment';
+    d.innerHTML = `<div style="font-weight:700">${escapeHtml(c.who||'anon')}</div><div style="color:var(--muted);margin-top:6px">${escapeHtml(c.text)}</div><div style="font-size:.8rem;color:var(--muted);margin-top:6px">${fmt(c.created_at)}</div>`;
+    $('#commentsBody').appendChild(d);
+  });
+}
+
+$('#sendCommentBtn').onclick = async ()=>{
+  const txt = $('#commentInput').value.trim();
+  if (!txt || !commentTarget) return;
+  $('#commentInput').value = '';
+  const who = profile.name || 'anon';
+  const { data, error } = await supabase.from('comments').insert([{ post_id: commentTarget, who, text: txt }]).select().single();
+  if (error) { alert('Failed to send comment'); console.error(error); }
+  else {
+    // refresh comments and optionally notify server
+    loadComments(commentTarget);
+    // update local post comments count if present
+    const p = posts.find(x=>x.id===commentTarget);
+    if (p) { p._comments = p._comments || []; p._comments.push(data); }
+  }
+};
+
+// --- Post menu (edit/delete) ---
+function showPostMenu(p) {
+  const owner = (p.author === (profile.name || 'anon'));
+  const choice = prompt(`Post menu for "${(p.caption||'').slice(0,30)}"\nOptions:\n1) Edit caption\n2) Delete post\n\nType 1 or 2 (Cancel to close).`);
+  if (!choice) return;
+  if (choice === '1') {
+    if (!owner) return alert('You can only edit posts you created with your profile name.');
+    const newCap = prompt('Enter new caption', p.caption || '');
+    if (newCap === null) return;
+    supabase.from('posts').update({ caption: newCap }).eq('id', p.id).then(()=> fetchPosts());
+  } else if (choice === '2') {
+    if (!owner) return alert('You can only delete posts you created with your profile name.');
+    if (!confirm('Delete this post?')) return;
+    supabase.from('posts').delete().eq('id', p.id).then(async ()=> {
+      // try delete storage object
+      if (p.media_path) await supabase.storage.from(BUCKET_NAME).remove([p.media_path]).catch(()=>{});
+      fetchPosts();
+    });
+  }
+}
+
+// --- Share ---
+function sharePost(id) {
+  const url = location.origin + location.pathname + '#post-' + id;
+  if (navigator.share) { navigator.share({ title: 'Canadian Ressoruction', text: 'Check this post', url }).catch(()=>{}); }
+  else if (navigator.clipboard) navigator.clipboard.writeText(url).then(()=> alert('Link copied to clipboard'));
+  else prompt('Copy link', url);
+}
+
+// --- Realtime subscription ---
+function subscribeRealtime() {
+  // Subscribe to postgres_changes via Realtime
+  try {
+    const channel = supabase.channel('public:posts')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'posts' }, payload => {
+        posts.unshift(payload.new);
+        render();
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'posts' }, payload => {
+        const i = posts.findIndex(p => p.id === payload.new.id);
+        if (i >= 0) posts[i] = payload.new; else posts.unshift(payload.new);
+        render();
+      })
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'posts' }, payload => {
+        posts = posts.filter(p => p.id !== payload.old.id);
+        render();
+      })
+      // comments
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'comments' }, payload => {
+        // optionally update comment counts or fetch comments
+      })
+      .subscribe();
+    subsUnsub = () => supabase.removeChannel(channel);
+  } catch (e) { console.warn('subscribeRealtime failed', e); }
+}
+
+// --- Fetch comments counts (small helper) ---
+async function fetchCommentCounts() {
+  try {
+    // aggregated approach would be better server-side; here we do simple queries
+    for (let p of posts) {
+      const { count } = await supabase.from('comments').select('*', { count: 'exact', head: true }).eq('post_id', p.id);
+      p.comments_count = count || 0;
+    }
+  } catch (e) {}
+}
+
+// --- Helpers & bindings ---
+function bindUI() {
+  $('#search').addEventListener('input', () => render());
+  window.addEventListener('hashchange', () => {
+    if (location.hash.startsWith('#post-')) {
+      const id = location.hash.slice(6);
+      const idx = posts.findIndex(x=>x.id===id);
+      if (idx >= 0) activate(idx);
+    }
+  });
+  $('#commentsModal').addEventListener('click', e => { if (e.target === $('#commentsModal')) $('#commentsModal').close(); });
+  $('#profileModal').addEventListener('click', e => { if (e.target === profileModal) profileModal.close(); });
+  $('#composer').addEventListener('click', e => { if (e.target === composer) composer.close(); });
+}
+
+// --- Utilities ---
+function escapeHtml(s) { return String(s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmt(d) { return new Date(d).toLocaleString(); }
+function escapeHtmlAttr(s){ return String(s||'').replace(/"/g, '&quot;'); }
+
+// --- Initial server load and small prework ---
+async function fetchCommentsCountsThenRender() {
+  await fetchCommentCounts();
+  render();
+}
+async function fetchAllThenRender() { await fetchPosts(); await fetchCommentsCountsThenRender(); }
+fetchAllThenRender();
+
+</script>
+</body>
+</html>
